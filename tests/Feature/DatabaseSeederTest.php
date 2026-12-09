@@ -28,8 +28,8 @@ class DatabaseSeederTest extends TestCase
     {
         $this->assertSame(2, User::count());
 
-        $admin = User::where('email', 'admin@example.com')->firstOrFail();
-        $viewer = User::where('email', 'viewer@example.com')->firstOrFail();
+        $admin = User::where('email', 'admin@olterra.net')->firstOrFail();
+        $viewer = User::where('email', 'admin@collins.com')->firstOrFail();
 
         $this->assertTrue($admin->hasRole('admin'));
         $this->assertTrue($admin->can('settings.update'));
@@ -59,7 +59,7 @@ class DatabaseSeederTest extends TestCase
 
     public function test_the_viewer_can_manage_machines_and_alerts_but_not_create_or_reach_other_modules(): void
     {
-        $viewer = User::where('email', 'viewer@example.com')->firstOrFail();
+        $viewer = User::where('email', 'admin@collins.com')->firstOrFail();
 
         $this->actingAs($viewer)->get(route('home'))
             ->assertOk()
@@ -77,7 +77,7 @@ class DatabaseSeederTest extends TestCase
 
     public function test_the_viewer_cannot_create_a_machine_and_never_sees_the_add_button(): void
     {
-        $viewer = User::where('email', 'viewer@example.com')->firstOrFail();
+        $viewer = User::where('email', 'admin@collins.com')->firstOrFail();
 
         $this->actingAs($viewer)->get(route('machines.index'))
             ->assertOk()
@@ -97,7 +97,7 @@ class DatabaseSeederTest extends TestCase
 
     public function test_the_admin_does_see_the_add_machine_button(): void
     {
-        $admin = User::where('email', 'admin@example.com')->firstOrFail();
+        $admin = User::where('email', 'admin@olterra.net')->firstOrFail();
 
         $this->actingAs($admin)->get(route('machines.index'))
             ->assertOk()

@@ -30,8 +30,8 @@ After `php artisan db:seed` (or on the first start of the Docker install, see th
 
 | Email | Password | Role |
 |---|---|---|
-| `admin@example.com` | `password` | `admin` |
-| `viewer@example.com` | `password` | `viewer` (dashboard, machines: view/edit/delete (no create) and alerts) |
+| `admin@olterra.net` | `Olterra@202612345` | `admin` |
+| `admin@collins.com` | `Collins@12345` | `viewer` (dashboard, machines: view/edit/delete (no create) and alerts) |
 
 Change this password (or delete the account and create a real one) before any non-local deployment.
 
@@ -165,9 +165,24 @@ ESP32 --HTTP POST--> Apache (XAMPP) :80/8080 --> Laravel --stores--> database
    - installs XAMPP's Apache as the Windows service `Apache2.4`, serving `public\` on your port only. It comments out XAMPP's own `Listen 80` and HTTPS-on-443 lines, and keeps `httpd.conf.logxense-backup`. The site is `conf\extra\httpd-logxense.conf`, and its access log leaves out the sensor API;
    - installs the background services `BMS-Reverb` (live updates on port 8081), `BMS-Queue` and `BMS-Scheduler`;
    - adds inbound firewall rules for both ports on the **Domain and Private** profiles;
+   - schedules the weekly database backup (every Sunday at 23:00, see [Database backups](#database-backups-windows));
    - finally runs `deploy\windows\test-install.bat`.
 
    Run it again after every `git pull`. It keeps `.env` (and backs it up), never seeds twice, and puts the site in maintenance mode while it updates. Don't use `php artisan serve` for production: on Windows it handles one request at a time.
+
+   **When something looks wrong**, run `deploy\windows\diagnose.bat`. It needs no admin rights and takes about half a minute. It runs the same checks as `test-install.bat` (without the test reading), and then shows the details someone helping from afar needs:
+   - the `.env` settings, with passwords and keys only shown as *set* or *EMPTY*;
+   - this PC's IPs, whether each is fixed or automatic, and whether `APP_URL` still points at this PC;
+   - which program holds which port;
+   - each service's state, command and running-since time, including the old NSSM setting that makes stops hang;
+   - the database size, the queued and failed jobs, and how long ago the last sensor reading arrived;
+   - the backup task's last result and the newest backups;
+   - free disk space and log file sizes;
+   - the last 24 hours of `laravel.log` errors, and the last lines of the service and Apache logs.
+
+   It saves everything to `storage\logs\diagnostic-<date>-<time>.txt`, to send to whoever supports the install. Read it first: it has no passwords, but it does show the PC's name, IPs and error messages.
+
+   **Send test readings** without an ESP32 with `deploy\windows\send-reading.bat`. Its menu offers a normal, warning or critical temperature, your own values, or a simulation that sends a reading every 2 seconds. `send-reading.bat 25.4 61` sends one reading. The device key and the values are set at the top of the file. Don't commit it with a real key in it.
 
    **Test any time** with `deploy\windows\test-install.bat`. It needs no admin rights and checks:
    - the files;
@@ -211,6 +226,8 @@ ESP32 --HTTP POST--> Apache (XAMPP) :80/8080 --> Laravel --stores--> database
 
 **Windows can't time jobs out.** The queue worker's job timeout needs PHP's `pcntl` extension, which doesn't exist on Windows, so a job that hangs would block every job behind it. The likeliest hang is a stalled SMTP server. That's capped by `MAIL_TIMEOUT` (30 seconds, `config/mail.php`): the send fails and is retried.
 
+**After changing only `.env` (or `php.ini`):** run `deploy\windows\restart.bat` as administrator. It runs `php artisan optimize`, restarts Apache and the three background services, and checks that the website answers and Reverb listens again. It takes about 20 seconds. If a `VITE_*` value changed, run `npm run build` first. If `APP_URL`, the port, the IP or the database login changed, run `install.bat` instead.
+
 **After changing code or `.env`:** run `install.bat` again. By hand: `php artisan optimize` (config is cached), then `php artisan reverb:restart` and `php artisan queue:restart`, because the long-running processes only re-read config when restarted. Also run `npm run build` if any `VITE_*` value changed.
 
 **Capacity.** One Reverb process comfortably serves the handful of dashboards a plant keeps open; Reverb's horizontal scaling (Redis) is not needed here.
@@ -232,7 +249,32 @@ ESP32 --HTTP POST--> Apache (XAMPP) :80/8080 --> Laravel --stores--> database
 - **Nothing is deleted.** Old backups stay until you remove them, and the folder is ignored by git. Copy it off the PC now and then.
 - **The three files are dumped one after another**, so sensor readings that arrive in between can make them differ slightly.
 - **Restore** into an empty database: `mysql -u USER -p DATABASE < full.sql`, or `schema.sql` and then `data.sql`.
-- **Scheduled:** `backup-database.bat unattended` skips the final pause, for a Task Scheduler entry.
+- **`backup-database.bat unattended`** skips the final pause.
+
+**Weekly, automatic.** `install.bat` creates the Task Scheduler task `LogXense\Weekly database backup`, which runs every **Sunday at 23:00** as SYSTEM, whether or not anyone is logged on. It needs administrator rights to be created, which `install.bat` already has. If the PC was off at 23:00, it runs as soon as the PC is next on.
+- **Log:** each run adds its output to `storage\logs\backup.log`.
+- **Check:** `test-install.bat` reports whether the task exists and how old the newest backup is (a failure after 8 days).
+- **Run it now:** `schtasks /run /tn "LogXense\Weekly database backup"`. Or see it in Task Scheduler, under the *LogXense* folder.
+- **Remove it:** `schtasks /delete /tn "LogXense\Weekly database backup" /f`. Running `install.bat` again puts it back.
+- **Only the task is scheduled.** Nothing is deleted, so a weekly backup adds a few files every week; remove old folders by hand.
+- Docker installs don't have this task.
+
+#### Uninstalling (Windows)
+
+`deploy\windows\uninstall.bat` undoes `install.bat`. Run it **as Administrator**; it asks before doing anything, and it is safe to run again. In order, it:
+
+1. Removes `BMS-Reverb`, `BMS-Queue` and `BMS-Scheduler`, and the Reverb firewall rule. This is `uninstall-services.bat`.
+2. Stops and removes the `Apache2.4` service, and removes the website firewall rule. It puts XAMPP's `httpd.conf` back: only the lines the installer marked are undone, so later changes of your own stay. It then deletes `conf\extra\httpd-logxense.conf`, and `httpd.conf.logxense-backup` once the file matches it again. The XAMPP Control Panel then runs Apache as before.
+3. Deletes the weekly backup task.
+4. Makes one last backup into `storage\app\backups`.
+5. Offers to delete the database. The default answer is **No**, and it isn't offered at all unless step 4 made a complete backup in the last 30 minutes.
+
+**Kept:**
+- the project folder: `.env` with its passwords, `vendor`, `node_modules`, `public\build`, the backups and the logs;
+- XAMPP, MySQL, NSSM, Node.js and Composer;
+- OPcache and intl in `php.ini`.
+
+`install.bat` puts everything back.
 
 ## Outgoing email (SMTP)
 

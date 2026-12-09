@@ -54,8 +54,8 @@ echo   LogXense Enterprise is running
 echo.
 echo   Open:     http://localhost%PORT_SUFFIX%
 echo.
-echo   Admin:    admin@example.com   /  password   (full access)
-echo   Viewer:   viewer@example.com  /  password   (machines - no create - and alerts)
+echo   Admin:    admin@olterra.net  /  Olterra@202612345   (full access)
+echo   Viewer:   admin@collins.com  /  Collins@12345       (machines - no create - and alerts)
 echo.
 echo   NodeMCU - POST sensor readings to one of these addresses:
 for /f "tokens=2 delims=:" %%a in ('ipconfig ^| findstr /c:"IPv4"') do (

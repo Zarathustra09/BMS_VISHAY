@@ -187,7 +187,7 @@ php artisan db:seed --force        # creates the roles, the admin and viewer acc
 php artisan storage:link           # lets the site show uploaded building photos (full edition)
 ```
 
-Start the processes from the table above, point the web server at the `public/` folder, and open the site. Sign in with `admin@example.com` / `password` (and `viewer@example.com` / `password`) and **change those passwords**. The Demo Machine accepts readings with the key `nodemcu-demo-key`; the full device guide is [05-device-api.md](05-device-api.md).
+Start the processes from the table above, point the web server at the `public/` folder, and open the site. Sign in with `admin@olterra.net` / `Olterra@202612345` (and the viewer `admin@collins.com` / `Collins@12345`) and **change those passwords**. The Demo Machine accepts readings with the key `nodemcu-demo-key`; the full device guide is [05-device-api.md](05-device-api.md).
 
 After changing code or `.env`: `php artisan reverb:restart` and `php artisan queue:restart` (and `npm run build` if a `VITE_*` value changed).
 

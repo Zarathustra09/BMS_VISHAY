@@ -255,7 +255,9 @@ rem %1 = service name. Stops it; if it is still not stopped after about 10 secon
 rem process tree (NSSM and the PHP under it), so a stop that hangs can't block a reinstall.
 sc query %1 >nul 2>&1
 if errorlevel 1 exit /b 0
-"%NSSM%" stop %1 >nul 2>&1
+rem sc stop only asks, and returns at once; "nssm stop" waits for the stop and would freeze here
+rem if it hangs.
+sc stop %1 >nul 2>&1
 set /a "WAITED=0"
 :stop_service_wait
 sc query %1 >nul 2>&1
@@ -310,8 +312,10 @@ rem purpose every hour (--max-time) to release memory.
 "%NSSM%" set %1 AppRestartDelay 5000 >nul
 "%NSSM%" set %1 AppStdout %3 >nul
 "%NSSM%" set %1 AppStderr %3 >nul
+rem Rotate the log when the service starts, not while it runs: with online rotation NSSM's
+rem log thread never lets go on a stop, and the service hangs in "stopping" for good.
 "%NSSM%" set %1 AppRotateFiles 1 >nul
-"%NSSM%" set %1 AppRotateOnline 1 >nul
+"%NSSM%" set %1 AppRotateOnline 0 >nul
 "%NSSM%" set %1 AppRotateBytes 5242880 >nul
 "%NSSM%" start %1 >nul
 if errorlevel 1 ( echo %1 installed but did not start - see %3 & exit /b 1 )

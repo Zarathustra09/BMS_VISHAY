@@ -54,7 +54,7 @@ Regenerating a key (`POST /machines/{machine}/device-key`) immediately invalidat
 | `technician` | Field/hardware role — views buildings/floors, views + updates machines, wires up sensors, acts on alerts day-to-day (acknowledge/resolve), and works through their assigned work orders (view + status updates only — not create/edit/delete/reassign) |
 | `viewer` | Dashboard, machines (view, edit, delete and the device key - not create) and alerts (view, acknowledge, resolve). `floors.view` is held only so the machine edit form can load its Floor dropdown. No other module is reachable |
 
-The seeded accounts are `admin@example.com` (`admin`) and `viewer@example.com` (`viewer`), both with password `password`. More roles can be created from the Roles page — see below.
+The seeded accounts are `admin@olterra.net` (`admin`, password `Olterra@202612345`) and `admin@collins.com` (`viewer`, password `Collins@12345`). More roles can be created from the Roles page — see below.
 
 ### Permissions — CRUD-granular, not one blanket "manage" per module
 

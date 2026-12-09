@@ -14,7 +14,8 @@ rem    5. database                       creates it, migrates, seeds the admin a
 rem    6. front-end                      npm ci, npm run build
 rem    7. website                        XAMPP Apache as a Windows service, on your port only
 rem    8. background services            Reverb (live updates, port 8081), queue worker, scheduler
-rem    9. tests it                       test-install.bat
+rem    9. weekly database backup         Task Scheduler, Sundays 23:00 (backup-database.bat)
+rem   10. tests it                       test-install.bat
 rem
 rem    install.bat          install, or update after a "git pull" (run as administrator)
 rem    install.bat check    only check the prerequisites; changes nothing, no admin needed
@@ -59,16 +60,16 @@ if errorlevel 1 (
 
 cd /d "%APP%"
 
-echo [1/9] Prerequisites
+echo [1/10] Prerequisites
 "%PHP%" "%HELPER%" check --httpd="%HTTPD%" --nssm="%NSSM%"
 if errorlevel 1 goto :fail
 echo.
 
-echo [2/9] PHP settings
+echo [2/10] PHP settings
 "%PHP%" "%HELPER%" php-ini
 echo.
 
-echo [3/9] Settings
+echo [3/10] Settings
 "%PHP%" "%HELPER%" configure
 if errorlevel 1 goto :fail
 set "WEB_PORT="
@@ -76,12 +77,13 @@ for /f "delims=" %%P in ('""%PHP%" "%HELPER%" web-port"') do set "WEB_PORT=%%P"
 if not defined WEB_PORT ( echo [xx] Could not read the website port from APP_URL in .env. & goto :fail )
 echo.
 
-echo [4/9] PHP packages
+echo [4/10] PHP packages
 rem Stop the background services so they don't run half-updated code, and show visitors a
-rem "back in a moment" page during an update.
+rem "back in a moment" page during an update. sc stop returns at once; a service that hangs
+rem while stopping is ended in step 8 (install-services.bat) before it is replaced.
 for %%S in (BMS-Reverb BMS-Queue BMS-Scheduler) do (
     sc query %%S >nul 2>&1
-    if not errorlevel 1 if defined NSSM "%NSSM%" stop %%S >nul 2>&1
+    if not errorlevel 1 sc stop %%S >nul 2>&1
 )
 if exist "%APP%\vendor\autoload.php" (
     "%PHP%" artisan down --retry=15 >nul 2>&1
@@ -99,7 +101,7 @@ if errorlevel 1 ( echo [xx] composer install failed - see above. & goto :fail )
 echo [ok] PHP packages installed
 echo.
 
-echo [5/9] Database
+echo [5/10] Database
 set "FIRST_RUN="
 "%PHP%" artisan migrate:status >nul 2>&1
 if errorlevel 1 set "FIRST_RUN=1"
@@ -114,7 +116,7 @@ if defined FIRST_RUN (
 echo [ok] Database ready
 echo.
 
-echo [6/9] Front-end (CSS and JavaScript)
+echo [6/10] Front-end (CSS and JavaScript)
 rem public\hot is left by "npm run dev" and would make every page load from a dev server.
 if exist "%APP%\public\hot" del /q "%APP%\public\hot"
 call npm ci --no-audit --no-fund
@@ -130,7 +132,7 @@ if defined IS_DOWN (
 echo [ok] Front-end built and caches warmed
 echo.
 
-echo [7/9] Website (XAMPP Apache on port %WEB_PORT%)
+echo [7/10] Website (XAMPP Apache on port %WEB_PORT%)
 "%PHP%" "%HELPER%" apache --httpd="%HTTPD%"
 if errorlevel 1 goto :fail
 sc query Apache2.4 >nul 2>&1
@@ -184,12 +186,17 @@ if errorlevel 1 ( echo [xx] Could not add the firewall rule for port %WEB_PORT%.
 echo [ok] Firewall: inbound TCP %WEB_PORT% allowed on Domain and Private networks
 echo.
 
-echo [8/9] Background services
+echo [8/10] Background services
 call "%~dp0install-services.bat" unattended
 if errorlevel 1 goto :fail
 echo.
 
-echo [9/9] Testing the installation
+echo [9/10] Weekly database backup
+"%PHP%" "%HELPER%" schedule-backup
+if errorlevel 1 echo [--] The site works without it. Run install.bat as administrator again to add the backup task.
+echo.
+
+echo [10/10] Testing the installation
 "%PHP%" "%HELPER%" test
 set "TEST_FAILED=%errorlevel%"
 echo.
@@ -209,12 +216,13 @@ if "%TEST_FAILED%"=="0" (
 echo.
 echo    Open:        !APP_URL!   ^(from any PC on the network^)
 if defined FIRST_RUN (
-    echo    Sign in:     admin@example.com / password    ^(change it: Users^)
-    echo                 viewer@example.com / password   ^(read-only^)
+    echo    Sign in:     admin@olterra.net / Olterra@202612345   ^(admin - full access^)
+    echo                 admin@collins.com / Collins@12345       ^(viewer - machines, no create, and alerts^)
 )
 echo    ESP32 posts: !APP_URL!/api/machine-logs
 if defined DEVICE_KEY echo                 header X-Device-Key: !DEVICE_KEY!   ^(demo machine DEMO-001^)
 echo    Live updates use port 8081 - nothing to set in the browser.
+echo    Backups:     every Sunday 23:00 to storage\app\backups ^(log: storage\logs\backup.log^)
 echo.
 echo    After an update ^("git pull"^), run install.bat again - it is safe to repeat.
 echo    Check any time:  deploy\windows\test-install.bat

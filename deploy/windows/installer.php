@@ -13,7 +13,14 @@
  *   php installer.php get KEY                                        print one .env value
  *   php installer.php apache --httpd=<httpd.exe>                     write the Apache site and point httpd.conf at it
  *   php installer.php test [--no-post]                               smoke-test a running install
- *   php installer.php backup                                         dump the database: schema, data, and both
+ *   php installer.php diagnose --httpd=<httpd.exe> --nssm=<nssm.exe> the test plus system details, saved as a report
+ *   php installer.php backup [--log]                                 dump the database: schema, data, and both
+ *   php installer.php schedule-backup [--print]                      weekly Task Scheduler task that runs the backup
+ *
+ * Used by uninstall.bat:
+ *   php installer.php apache-restore --httpd=<httpd.exe>             undo what `apache` did to XAMPP's configuration
+ *   php installer.php unschedule-backup                              delete the weekly backup task
+ *   php installer.php drop-database                                  ask, then delete the database (needs a fresh backup)
  *
  * Exit code 0 = fine, 1 = something to fix (already explained on screen).
  */
@@ -29,6 +36,9 @@ const SERVICES = ['Apache2.4', 'BMS-Reverb', 'BMS-Queue', 'BMS-Scheduler'];
 const WEB_FIREWALL_RULE = 'LogXense website (LAN)';
 
 const REVERB_FIREWALL_RULE = 'LogXense Reverb (LAN)';
+
+/** The Task Scheduler task (in a "LogXense" folder) that runs the weekly backup. */
+const BACKUP_TASK = 'LogXense\Weekly database backup';
 
 exit(main(array_slice($argv, 1)));
 
@@ -48,14 +58,19 @@ function main(array $arguments): int
         'get' => printEnvValue($arguments[1] ?? ''),
         'apache' => writeApacheSite($options),
         'test' => smokeTest($options),
-        'backup' => backupDatabase(),
+        'backup' => backupWithLog(isset($options['log'])),
+        'schedule-backup' => scheduleBackup($options),
+        'apache-restore' => restoreApache($options),
+        'unschedule-backup' => unscheduleBackup(),
+        'drop-database' => dropDatabase(),
+        'diagnose' => diagnose($options),
         default => usage(),
     };
 }
 
 function usage(): int
 {
-    fwrite(STDERR, "Usage: php installer.php check|php-ini|configure|web-port|get|apache|test|backup [options]\n");
+    fwrite(STDERR, "Usage: php installer.php check|php-ini|configure|web-port|get|apache|test|backup|schedule-backup|apache-restore|unschedule-backup|drop-database|diagnose [options]\n");
 
     return 1;
 }
@@ -672,6 +687,232 @@ function detectLanAddress(): string
 // ---- database backup --------------------------------------------------------------
 
 /**
+ * Runs the backup; with $log the output is also appended to storage/logs/backup.log, so a run
+ * nobody was watching (Task Scheduler) leaves a record.
+ */
+function backupWithLog(bool $log): int
+{
+    if (! $log) {
+        return backupDatabase();
+    }
+
+    ob_start();
+    $result = backupDatabase();
+    $output = (string) ob_get_clean();
+    echo $output;
+
+    $logFile = APP_ROOT.'/storage/logs/backup.log';
+
+    if (! is_dir(dirname($logFile))) {
+        @mkdir(dirname($logFile), 0777, true);
+    }
+
+    @file_put_contents($logFile, '==== '.pcDate('Y-m-d H:i:s')." ====\n".$output."\n", FILE_APPEND);
+
+    return $result;
+}
+
+/**
+ * The date and time on this PC's clock. PHP's own date.timezone (XAMPP ships Europe/Berlin) can
+ * differ from Windows', which would stamp backup folder names and the log hours off, so the
+ * offset is asked from Windows once.
+ */
+function pcDate(string $format): string
+{
+    static $offset = null;
+
+    if ($offset === null) {
+        $script = '$ProgressPreference = "SilentlyContinue"; [int][TimeZoneInfo]::Local.GetUtcOffset([DateTime]::Now).TotalSeconds';
+        $answer = trim((string) shell_exec('powershell -NoProfile -NonInteractive -EncodedCommand '.base64_encode(mb_convert_encoding($script, 'UTF-16LE', 'UTF-8')).' 2>nul'));
+        $offset = preg_match('/^-?\d+$/', $answer) ? (int) $answer : (int) date('Z');
+    }
+
+    return gmdate($format, time() + $offset);
+}
+
+/**
+ * Registers the Windows Task Scheduler task that runs the backup every Sunday at 23:00 as SYSTEM
+ * (whether or not anyone is logged on), and as soon as possible after a start the PC missed
+ * because it was off. Re-running replaces the task. Needs administrator rights; --print only shows
+ * the task definition.
+ *
+ * @param  array<string, string|bool>  $options
+ */
+function scheduleBackup(array $options): int
+{
+    $xml = backupTaskXml();
+
+    if (isset($options['print'])) {
+        echo $xml;
+
+        return 0;
+    }
+
+    $file = tempnam(sys_get_temp_dir(), 'lx').'.xml';
+    // schtasks wants this file as UTF-16 with a byte-order mark.
+    file_put_contents($file, "\xFF\xFE".mb_convert_encoding($xml, 'UTF-16LE', 'UTF-8'));
+
+    $output = [];
+    exec('schtasks /create /tn "'.BACKUP_TASK.'" /xml "'.$file.'" /f 2>&1', $output, $code);
+    @unlink($file);
+
+    if ($code !== 0) {
+        bad('Could not create the weekly backup task: '.trim(implode(' ', $output)));
+        note('Run install.bat as administrator, or create the task later with: php deploy\windows\installer.php schedule-backup');
+
+        return 1;
+    }
+
+    ok('Weekly backup task created: every Sunday 23:00 (task "'.BACKUP_TASK.'", runs as SYSTEM)');
+    note('Backups go to storage\app\backups, the log to storage\logs\backup.log. If the PC is off then, it runs when the PC is next on.');
+
+    return 0;
+}
+
+/**
+ * The task definition. LOGXENSE_TASK_USER (for testing without administrator rights) runs it as
+ * that user, only while they are logged on, instead of as SYSTEM.
+ */
+function backupTaskXml(): string
+{
+    $escape = fn (string $value): string => htmlspecialchars($value, ENT_XML1 | ENT_QUOTES, 'UTF-8');
+    $user = getenv('LOGXENSE_TASK_USER');
+    $principal = $user !== false && $user !== ''
+        ? '<UserId>'.$escape($user).'</UserId><LogonType>InteractiveToken</LogonType>'
+        : '<UserId>S-1-5-18</UserId><RunLevel>HighestAvailable</RunLevel>';
+    $php = $escape(PHP_BINARY);
+    $arguments = $escape('"'.__DIR__.'\installer.php" backup --log');
+    $root = $escape((string) realpath(APP_ROOT));
+
+    return <<<XML
+    <?xml version="1.0" encoding="UTF-16"?>
+    <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+      <RegistrationInfo>
+        <Description>LogXense Enterprise: weekly backup of the database (schema, data, and both) to storage\app\backups.</Description>
+      </RegistrationInfo>
+      <Triggers>
+        <CalendarTrigger>
+          <StartBoundary>2026-01-04T23:00:00</StartBoundary>
+          <Enabled>true</Enabled>
+          <ScheduleByWeek>
+            <DaysOfWeek><Sunday /></DaysOfWeek>
+            <WeeksInterval>1</WeeksInterval>
+          </ScheduleByWeek>
+        </CalendarTrigger>
+      </Triggers>
+      <Principals>
+        <Principal id="Author">{$principal}</Principal>
+      </Principals>
+      <Settings>
+        <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+        <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+        <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+        <StartWhenAvailable>true</StartWhenAvailable>
+        <ExecutionTimeLimit>PT2H</ExecutionTimeLimit>
+        <Enabled>true</Enabled>
+      </Settings>
+      <Actions Context="Author">
+        <Exec>
+          <Command>{$php}</Command>
+          <Arguments>{$arguments}</Arguments>
+          <WorkingDirectory>{$root}</WorkingDirectory>
+        </Exec>
+      </Actions>
+    </Task>
+    XML;
+}
+
+/**
+ * Deletes the weekly backup task, and its "LogXense" Task Scheduler folder once that is empty.
+ */
+function unscheduleBackup(): int
+{
+    exec('schtasks /query /tn "'.BACKUP_TASK.'" 2>&1', $ignored, $exists);
+
+    if ($exists !== 0) {
+        note('No weekly backup task to remove');
+    } else {
+        exec('schtasks /delete /tn "'.BACKUP_TASK.'" /f 2>&1', $output, $code);
+
+        if ($code !== 0) {
+            bad('Could not delete the weekly backup task: '.trim(implode(' ', $output)));
+
+            return 1;
+        }
+
+        ok('Weekly backup task removed');
+    }
+
+    $folder = strtok(BACKUP_TASK, '\\');
+    $script = '$ProgressPreference = "SilentlyContinue"; try { $s = New-Object -ComObject Schedule.Service; $s.Connect(); '
+        .'$f = $s.GetFolder("\\'.$folder.'"); if ($f.GetTasks(1).Count -eq 0 -and $f.GetFolders(0).Count -eq 0) { $s.GetFolder("\\").DeleteFolder("'.$folder.'", 0) } } catch { }';
+    shell_exec('powershell -NoProfile -NonInteractive -EncodedCommand '.base64_encode(mb_convert_encoding($script, 'UTF-16LE', 'UTF-8')).' 2>nul');
+
+    return 0;
+}
+
+/**
+ * Asks (default No), then deletes the database named in .env. Refuses unless a complete backup of
+ * it was made in the last 30 minutes, so the data is never deleted without a copy.
+ */
+function dropDatabase(): int
+{
+    if (! is_file(envPath())) {
+        note('No .env - no database to delete');
+
+        return 0;
+    }
+
+    $env = array_map('trim', readEnv((string) file_get_contents(envPath())));
+    $database = $env['DB_DATABASE'] ?? '';
+
+    if (! preg_match('/^[A-Za-z0-9_$]+$/', $database)) {
+        bad('DB_DATABASE in .env is empty or has unusual characters - not deleting anything.');
+
+        return 1;
+    }
+
+    $backups = glob(APP_ROOT.'/storage/app/backups/'.$database.'-*', GLOB_ONLYDIR) ?: [];
+    usort($backups, fn (string $a, string $b): int => filemtime($b) <=> filemtime($a));
+    $latest = $backups[0] ?? null;
+
+    if ($latest === null || time() - filemtime($latest) > 1800 || ! dumpIsComplete($latest.'/full.sql')) {
+        bad("No complete backup of {$database} from the last 30 minutes - the database is kept.");
+
+        return 1;
+    }
+
+    $latest = (string) realpath($latest);
+    echo "     The database {$database} holds every machine, reading, alert, user and setting.\n";
+    echo "     Its backup: {$latest}\n";
+
+    if (! confirm("Delete the database {$database} now?", false)) {
+        ok("Database {$database} kept");
+
+        return 0;
+    }
+
+    $host = ($env['DB_HOST'] ?? '') !== '' ? $env['DB_HOST'] : '127.0.0.1';
+    $port = ($env['DB_PORT'] ?? '') !== '' ? $env['DB_PORT'] : '3306';
+
+    try {
+        $pdo = new PDO("mysql:host={$host};port={$port}", $env['DB_USERNAME'] ?? 'root', $env['DB_PASSWORD'] ?? '', [
+            PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+            PDO::ATTR_TIMEOUT => 5,
+        ]);
+        $pdo->exec("DROP DATABASE IF EXISTS `{$database}`");
+    } catch (PDOException $exception) {
+        bad("Could not delete {$database}: ".$exception->getMessage());
+
+        return 1;
+    }
+
+    ok("Database {$database} deleted. To bring it back: create an empty {$database}, then load full.sql from the backup above.");
+
+    return 0;
+}
+
+/**
  * Dumps the database named in .env three ways into storage/app/backups/<name>-<timestamp>/:
  * schema.sql (structure only), data.sql (rows only) and full.sql (both). Reads the database,
  * never changes it.
@@ -712,7 +953,7 @@ function backupDatabase(): int
     $isMariaDb = stripos((string) shell_exec('"'.$mysqldump.'" --version 2>nul'), 'mariadb') !== false;
     $host = ($env['DB_HOST'] ?? '') !== '' ? $env['DB_HOST'] : '127.0.0.1';
     $port = ($env['DB_PORT'] ?? '') !== '' ? $env['DB_PORT'] : '3306';
-    $folder = APP_ROOT.'/storage/app/backups/'.$database.'-'.date('YmdHis');
+    $folder = APP_ROOT.'/storage/app/backups/'.$database.'-'.pcDate('YmdHis');
 
     if (! is_dir($folder) && ! mkdir($folder, 0777, true)) {
         bad("Could not create {$folder}");
@@ -822,6 +1063,7 @@ function dumpIsComplete(string $path): bool
 function formatBytes(int $bytes): string
 {
     return match (true) {
+        $bytes >= 1_073_741_824 => number_format($bytes / 1_073_741_824, 1).' GB',
         $bytes >= 1_048_576 => number_format($bytes / 1_048_576, 1).' MB',
         $bytes >= 1024 => number_format($bytes / 1024, 1).' KB',
         default => $bytes.' bytes',
@@ -946,7 +1188,91 @@ CONF;
     return 0;
 }
 
+/**
+ * Undoes writeApacheSite(): XAMPP's own Listen lines and the HTTPS include are switched back on,
+ * the LogXense Include and site file go. Only the lines the installer marked are touched, so any
+ * other change made to httpd.conf since is kept. The backup copy is deleted when the result
+ * matches it again, and kept otherwise.
+ *
+ * @param  array<string, string|bool>  $options
+ */
+function restoreApache(array $options): int
+{
+    $httpd = (string) ($options['httpd'] ?? '');
+    $conf = dirname($httpd, 2).'/conf';
+    $backup = "{$conf}/httpd.conf.logxense-backup";
+
+    if (! is_file("{$conf}/httpd.conf")) {
+        bad("httpd.conf not found in {$conf}");
+
+        return 1;
+    }
+
+    $original = file_get_contents("{$conf}/httpd.conf");
+    $contents = preg_replace('/^#(Listen\s+\S+) {4}# LogXense: the port is set in conf\/extra\/httpd-logxense\.conf(\r?)$/m', '$1$2', $original);
+    $contents = preg_replace('/^#(Include\s+"?conf\/extra\/httpd-ssl\.conf"?) {4}# LogXense: no HTTPS on 443(\r?)$/m', '$1$2', $contents);
+    $contents = preg_replace('/(\r?\n)*# LogXense Enterprise site \(deploy\\\\windows\\\\install\.bat\)\r?\nInclude\s+"?conf\/extra\/httpd-logxense\.conf"?[ \t]*(\r?\n)?/', "\r\n", $contents);
+
+    if (is_file($backup) && rtrim($contents) === rtrim((string) file_get_contents($backup))) {
+        $contents = (string) file_get_contents($backup);
+    }
+
+    if ($contents !== $original) {
+        file_put_contents("{$conf}/httpd.conf", $contents);
+    }
+
+    if (is_file("{$conf}/extra/httpd-logxense.conf")) {
+        unlink("{$conf}/extra/httpd-logxense.conf");
+    }
+
+    if (is_file($backup)) {
+        if ($contents === file_get_contents($backup)) {
+            unlink($backup);
+        } else {
+            note('httpd.conf differs from the copy taken at install (changed since?) - kept the copy: '.$backup);
+        }
+    }
+
+    exec('"'.$httpd.'" -t -d "'.dirname($httpd, 2).'" -f "'.$conf.'/httpd.conf" 2>&1', $output, $exitCode);
+
+    if ($exitCode !== 0) {
+        bad("Apache rejects its configuration after the restore:\n     ".implode("\n     ", $output));
+
+        return 1;
+    }
+
+    ok("XAMPP's Apache configuration is back to its own (Listen 80 and HTTPS on 443)");
+
+    return 0;
+}
+
 // ---- test -----------------------------------------------------------------------
+
+/**
+ * The weekly backup task exists, and a backup has been made lately.
+ */
+function backupChecks(Closure $pass, Closure $fail): void
+{
+    exec('schtasks /query /tn "'.BACKUP_TASK.'" 2>&1', $ignored, $code);
+    $code === 0
+        ? $pass('Weekly backup task "'.BACKUP_TASK.'" is set up (Sundays 23:00)')
+        : $fail('No weekly backup task - run install.bat as administrator, or: php deploy\windows\installer.php schedule-backup');
+
+    $folders = glob(APP_ROOT.'/storage/app/backups/*', GLOB_ONLYDIR) ?: [];
+
+    if ($folders === []) {
+        note('No backup made yet. Run backup-database.bat to make one now.');
+
+        return;
+    }
+
+    usort($folders, fn (string $a, string $b): int => filemtime($b) <=> filemtime($a));
+    $age = (int) floor((time() - (int) filemtime($folders[0])) / 86400);
+    $label = basename($folders[0]).' ('.($age === 0 ? 'today' : "{$age} day(s) ago").')';
+    $age > 8
+        ? $fail("The newest backup is old: {$label} - check storage\\logs\\backup.log")
+        : $pass("Newest backup: {$label}");
+}
 
 /**
  * @param  array<string, string|bool>  $options
@@ -1048,6 +1374,9 @@ function smokeTest(array $options): int
             : $fail("No inbound firewall rule \"{$rule}\" for TCP {$port} - other PCs cannot connect (run install.bat as administrator)");
     }
 
+    echo "\nBackups\n";
+    backupChecks($pass, $fail);
+
     echo "\n".str_repeat('-', 75)."\n";
 
     if ($results['bad'] === 0) {
@@ -1060,6 +1389,448 @@ function smokeTest(array $options): int
     echo "and C:\\xampp\\apache\\logs\\logxense-error.log.\n";
 
     return 1;
+}
+
+// ---- diagnostic -------------------------------------------------------------------
+
+/**
+ * Everything the installation test checks, plus the details someone helping from afar needs:
+ * settings, network, ports, services, database, backups, disk and recent errors. Shown on screen
+ * and saved to storage/logs/diagnostic-<date>.txt. Secrets only ever show as "set" or "EMPTY".
+ * It changes nothing except running one empty job through the queue and writing that file.
+ *
+ * @param  array<string, string|bool>  $options
+ */
+function diagnose(array $options): int
+{
+    $report = '';
+    ob_start(function (string $chunk) use (&$report): string {
+        $report .= $chunk;
+
+        return $chunk;
+    }, 1);
+
+    $started = microtime(true);
+    $root = (string) realpath(APP_ROOT);
+    $env = is_file(envPath()) ? array_map('trim', readEnv((string) file_get_contents(envPath()))) : [];
+
+    echo "LogXense Enterprise - diagnostic report\n";
+    echo '  Made    : '.pcDate('Y-m-d H:i:s')."\n";
+    echo '  PC      : '.gethostname().' - Windows '.php_uname('r').' '.php_uname('v')."\n";
+    echo "  Project : {$root}\n";
+    $commit = trim((string) shell_exec('git -C "'.$root.'" log -1 --format="%h %ad %s" --date=short 2>nul'));
+
+    if ($commit !== '') {
+        $changed = count(array_filter(explode("\n", (string) shell_exec('git -C "'.$root.'" status --porcelain 2>nul'))));
+        echo "  Version : {$commit}".($changed > 0 ? " (+{$changed} changed file(s))" : '')."\n";
+    }
+
+    diagnosticSection('1. Prerequisites', fn () => checkPrerequisites($options));
+    diagnosticSection('2. Installation test', fn () => smokeTest(['no-post' => true]));
+    diagnosticSection('3. Settings (.env - secrets only show as set or EMPTY)', fn () => diagnoseSettings($env));
+    diagnosticSection('4. Network and ports', fn () => diagnoseNetwork($env));
+    diagnosticSection('5. Services', fn () => diagnoseServices((string) ($options['nssm'] ?? '')));
+    diagnosticSection('6. Database', fn () => diagnoseDatabase($env));
+    diagnosticSection('7. Backups', fn () => diagnoseBackups());
+    diagnosticSection('8. Disk and log sizes', fn () => diagnoseDisk());
+    diagnosticSection('9. Recent errors', fn () => diagnoseErrors((string) ($options['httpd'] ?? '')));
+
+    $problems = substr_count($report, "\n[xx] ") + (str_starts_with($report, '[xx] ') ? 1 : 0);
+    echo "\n".str_repeat('=', 75)."\n";
+    echo $problems === 0
+        ? "No problems found.\n"
+        : "{$problems} problem(s) found - see the [xx] lines above.\n";
+    echo 'Took '.round(microtime(true) - $started)." s.\n";
+    ob_end_flush();
+
+    $file = APP_ROOT.'/storage/logs/diagnostic-'.pcDate('Ymd-His').'.txt';
+
+    if (is_dir(dirname($file)) && @file_put_contents($file, str_replace("\n", "\r\n", $report)) !== false) {
+        echo "\nSaved to ".realpath($file)."\n";
+        echo "It holds no passwords or keys, but it does show this PC's name, its IP addresses and\n";
+        echo "recent error messages - read it before you send it to anyone.\n";
+    }
+
+    return $problems === 0 ? 0 : 1;
+}
+
+/**
+ * Runs one part of the report; a part that crashes is reported and the rest still runs.
+ */
+function diagnosticSection(string $title, Closure $section): void
+{
+    echo "\n".str_repeat('=', 75)."\n{$title}\n".str_repeat('=', 75)."\n";
+
+    try {
+        $section();
+    } catch (Throwable $exception) {
+        bad('This part of the check crashed: '.$exception->getMessage());
+    }
+}
+
+/**
+ * @param  array<string, string>  $env
+ */
+function diagnoseSettings(array $env): void
+{
+    if ($env === []) {
+        bad('.env is missing - run install.bat');
+
+        return;
+    }
+
+    $plain = ['APP_NAME', 'APP_ENV', 'APP_DEBUG', 'APP_URL', 'APP_EDITION', 'LOG_LEVEL', 'DB_CONNECTION', 'DB_HOST',
+        'DB_PORT', 'DB_DATABASE', 'DB_USERNAME', 'QUEUE_CONNECTION', 'CACHE_STORE', 'SESSION_DRIVER',
+        'BROADCAST_CONNECTION', 'REVERB_HOST', 'REVERB_PORT', 'REVERB_SERVER_PORT', 'REVERB_SCHEME', 'MAIL_MAILER', 'MAIL_HOST', 'MAIL_PORT'];
+    $secret = ['APP_KEY', 'DB_PASSWORD', 'REVERB_APP_KEY', 'REVERB_APP_SECRET', 'MAIL_PASSWORD', 'DEMO_DEVICE_KEY', 'OPENAI_API_KEY'];
+
+    foreach ($plain as $key) {
+        printf("     %-22s %s\n", $key, array_key_exists($key, $env) ? ($env[$key] === '' ? '(empty)' : $env[$key]) : '(not set)');
+    }
+
+    foreach ($secret as $key) {
+        printf("     %-22s %s\n", $key, ($env[$key] ?? '') === '' ? 'EMPTY' : 'set');
+    }
+
+    echo "\n";
+    ($env['APP_ENV'] ?? '') === 'production' ? ok('APP_ENV is production') : note('APP_ENV is "'.($env['APP_ENV'] ?? '').'", not production');
+    ($env['APP_DEBUG'] ?? '') === 'true' ? bad('APP_DEBUG=true: visitors see full error details. Set it to false and run php artisan optimize') : ok('APP_DEBUG is off');
+    note('Mail settings saved on the Settings page replace the MAIL_* values above');
+}
+
+/**
+ * @param  array<string, string>  $env
+ */
+function diagnoseNetwork(array $env): void
+{
+    $script = '$ProgressPreference = "SilentlyContinue"; Get-NetIPConfiguration | Where-Object { $_.IPv4Address -and $_.NetAdapter.Status -eq "Up" } | '
+        .'ForEach-Object { $d = (Get-NetIPInterface -InterfaceIndex $_.InterfaceIndex -AddressFamily IPv4).Dhcp; '
+        .'"{0}|{1}|{2}|{3}" -f $_.InterfaceAlias, $_.IPv4Address[0].IPAddress, $d, ($_.IPv4DefaultGateway.NextHop | Select-Object -First 1) }';
+    $lines = array_filter(explode("\n", trim((string) shell_exec('powershell -NoProfile -NonInteractive -EncodedCommand '.base64_encode(mb_convert_encoding($script, 'UTF-16LE', 'UTF-8')).' 2>nul'))));
+    $addresses = [];
+
+    foreach ($lines as $line) {
+        [$alias, $address, $dhcp, $gateway] = array_pad(explode('|', trim($line)), 4, '');
+        $addresses[] = $address;
+        printf("     %-22s %-16s %s%s\n", $alias, $address, $dhcp === 'Enabled' ? 'automatic (DHCP)' : 'fixed', $gateway !== '' ? "  gateway {$gateway}" : '');
+
+        if ($dhcp === 'Enabled' && $gateway !== '') {
+            note("{$alias} gets its address automatically - give it a fixed IP, or reserve {$address} on the router, so the ESP32s always find this PC");
+        }
+    }
+
+    $host = (string) parse_url($env['APP_URL'] ?? '', PHP_URL_HOST);
+
+    if (filter_var($host, FILTER_VALIDATE_IP)) {
+        in_array($host, $addresses, true)
+            ? ok("APP_URL's address {$host} belongs to this PC")
+            : bad("APP_URL points at {$host}, which is not one of this PC's addresses now - run install.bat again with the new IP");
+    }
+
+    $webPort = webPortFromUrl($env['APP_URL'] ?? '') ?? 80;
+    $reverbPort = ((int) ($env['REVERB_SERVER_PORT'] ?? 0)) ?: 8080;
+    $dbPort = (int) (($env['DB_PORT'] ?? '') ?: 3306);
+    $expected = [$webPort => 'httpd.exe', $reverbPort => 'php.exe', $dbPort => 'mysqld.exe'];
+    $listening = listeningPorts();
+
+    echo "\n";
+
+    foreach (array_unique([$webPort, $reverbPort, $dbPort, 80, 443, 8080]) as $port) {
+        $owner = $listening[$port] ?? null;
+        $role = match ($port) {
+            $webPort => 'website',
+            $reverbPort => 'live updates (Reverb)',
+            $dbPort => 'MySQL',
+            default => 'not used by LogXense',
+        };
+        $text = sprintf('Port %-5d %-24s %s', $port, $role, $owner === null ? 'free' : "{$owner['name']} (PID {$owner['pid']})");
+
+        if (! isset($expected[$port])) {
+            note($text);
+        } elseif ($owner === null) {
+            $port === $dbPort && ! in_array($env['DB_HOST'] ?? '127.0.0.1', ['127.0.0.1', 'localhost'], true) ? note($text.' - MySQL is on '.$env['DB_HOST']) : bad($text.' - nothing is listening');
+        } elseif (strcasecmp($owner['name'], $expected[$port]) !== 0) {
+            bad($text." - expected {$expected[$port]}");
+        } else {
+            ok($text);
+        }
+    }
+}
+
+/**
+ * @return array<int, array{pid: int, name: string}>
+ */
+function listeningPorts(): array
+{
+    $names = [];
+
+    foreach (explode("\n", (string) shell_exec('tasklist /fo csv /nh 2>nul')) as $row) {
+        $fields = str_getcsv(trim($row));
+
+        if (count($fields) >= 2 && ctype_digit($fields[1])) {
+            $names[(int) $fields[1]] = $fields[0];
+        }
+    }
+
+    $ports = [];
+
+    foreach (explode("\n", (string) shell_exec('netstat -ano -p tcp 2>nul')) as $line) {
+        if (preg_match('/^\s*TCP\s+\S+:(\d+)\s+\S+\s+LISTENING\s+(\d+)/', $line, $match) && ! isset($ports[(int) $match[1]])) {
+            $ports[(int) $match[1]] = ['pid' => (int) $match[2], 'name' => $names[(int) $match[2]] ?? 'unknown'];
+        }
+    }
+
+    return $ports;
+}
+
+function diagnoseServices(string $nssm): void
+{
+    preg_match_all('/SERVICE_NAME:\s*(MySQL\S*)/i', (string) shell_exec('sc query type= service state= all 2>nul'), $mysql);
+    $services = array_merge($mysql[1], SERVICES);
+    $pids = [];
+
+    foreach ($services as $service) {
+        $query = (string) shell_exec("sc queryex \"{$service}\" 2>nul");
+
+        if (! preg_match('/STATE\s+:\s+\d+\s+(\w+)/', $query, $state)) {
+            bad("{$service}: not installed");
+
+            continue;
+        }
+
+        $config = (string) shell_exec("sc qc \"{$service}\" 2>nul");
+        preg_match('/START_TYPE\s+:\s+\d+\s+(\w+)(\s+\(DELAYED\))?/', $config, $start);
+        preg_match('/BINARY_PATH_NAME\s+:\s+(.+)/', $config, $binary);
+        preg_match('/PID\s+:\s+(\d+)/', $query, $pid);
+        $pids[$service] = (int) ($pid[1] ?? 0);
+
+        $line = sprintf('%-14s %-13s %s', $service, $state[1], ($start[1] ?? '?').($start[2] ?? ''));
+        $state[1] === 'RUNNING' && ($start[1] ?? '') === 'AUTO_START' ? ok($line) : bad($line);
+        echo '     runs '.trim($binary[1] ?? '?')."\n";
+
+        if (str_starts_with($service, 'BMS-') && $nssm !== '' && is_file($nssm)) {
+            $command = trim((string) shell_exec('"'.$nssm.'" get '.$service.' AppParameters 2>nul'));
+            $command = trim(str_replace("\0", '', $command));
+            echo "     php {$command}\n";
+            $rotate = trim(str_replace("\0", '', (string) shell_exec('"'.$nssm.'" get '.$service.' AppRotateOnline 2>nul')));
+
+            if ($rotate === '1') {
+                bad("{$service} still has NSSM's live log rotation on, which makes it hang when stopped - run install-services.bat as administrator");
+            }
+        }
+    }
+
+    $running = array_filter($pids);
+
+    if ($running !== []) {
+        $filter = implode(' or ', array_map(fn (int $pid) => "ProcessId={$pid}", $running));
+        $script = '$ProgressPreference = "SilentlyContinue"; Get-CimInstance Win32_Process -Filter "'.$filter.'" | ForEach-Object { "{0}|{1}" -f $_.ProcessId, $_.CreationDate.ToString("yyyy-MM-dd HH:mm") }';
+        $since = [];
+
+        foreach (explode("\n", trim((string) shell_exec('powershell -NoProfile -NonInteractive -EncodedCommand '.base64_encode(mb_convert_encoding($script, 'UTF-16LE', 'UTF-8')).' 2>nul'))) as $row) {
+            [$pid, $date] = array_pad(explode('|', trim($row)), 2, '');
+            $since[(int) $pid] = $date;
+        }
+
+        echo "\n";
+
+        foreach ($running as $service => $pid) {
+            printf("     %-14s running since %s\n", $service, $since[$pid] ?? '?');
+        }
+    }
+}
+
+/**
+ * @param  array<string, string>  $env
+ */
+function diagnoseDatabase(array $env): void
+{
+    $host = ($env['DB_HOST'] ?? '') !== '' ? $env['DB_HOST'] : '127.0.0.1';
+    $port = ($env['DB_PORT'] ?? '') !== '' ? $env['DB_PORT'] : '3306';
+    $database = $env['DB_DATABASE'] ?? '';
+
+    try {
+        $pdo = new PDO("mysql:host={$host};port={$port};dbname={$database}", $env['DB_USERNAME'] ?? 'root', $env['DB_PASSWORD'] ?? '', [
+            PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+            PDO::ATTR_TIMEOUT => 5,
+        ]);
+    } catch (PDOException $exception) {
+        bad("Cannot connect to {$database} on {$host}:{$port}: ".$exception->getMessage());
+
+        return;
+    }
+
+    ok("Connected to {$database} on {$host}:{$port} - MySQL ".$pdo->query('SELECT VERSION()')->fetchColumn());
+
+    $tables = $pdo->query("SELECT TABLE_NAME AS name, TABLE_ROWS AS row_estimate, DATA_LENGTH + INDEX_LENGTH AS bytes
+        FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() ORDER BY bytes DESC")->fetchAll(PDO::FETCH_ASSOC);
+    $total = array_sum(array_column($tables, 'bytes'));
+    echo '     Size: '.formatBytes((int) $total).' in '.count($tables)." tables. Largest:\n";
+
+    foreach (array_slice($tables, 0, 6) as $table) {
+        printf("       %-28s %10s   about %s rows\n", $table['name'], formatBytes((int) $table['bytes']), number_format((int) $table['row_estimate']));
+    }
+
+    $names = array_column($tables, 'name');
+    $count = fn (string $table): ?int => in_array($table, $names, true) ? (int) $pdo->query("SELECT COUNT(*) FROM `{$table}`")->fetchColumn() : null;
+
+    echo "\n";
+    printf("     %-28s %s\n", 'Users', $count('users') ?? '?');
+    printf("     %-28s %s\n", 'Machines', $count('machines') ?? '?');
+    $waiting = $count('jobs');
+    $failed = $count('failed_jobs');
+    $waiting !== null && $waiting > 50 ? bad("{$waiting} jobs waiting in the queue - is BMS-Queue running?") : printf("     %-28s %s\n", 'Jobs waiting in the queue', $waiting ?? '?');
+    $failed !== null && $failed > 0 ? note("{$failed} failed job(s) - php artisan queue:failed shows why") : printf("     %-28s %s\n", 'Failed jobs', $failed ?? '?');
+
+    if (in_array('machine_logs', $names, true)) {
+        // The app stores times in UTC (config/app.php), so compare with the server's UTC clock.
+        $age = $pdo->query('SELECT TIMESTAMPDIFF(SECOND, MAX(created_at), UTC_TIMESTAMP()) FROM machine_logs')->fetchColumn();
+
+        if ($age === null) {
+            note('No sensor reading has ever arrived');
+        } else {
+            $age = (int) $age;
+            $text = 'Last sensor reading: '.($age < 120 ? "{$age} s" : ($age < 7200 ? round($age / 60).' min' : round($age / 3600, 1).' h')).' ago';
+            $age > 3600 ? note($text.' - are the ESP32s on and pointed at this PC?') : ok($text);
+        }
+    }
+}
+
+function diagnoseBackups(): void
+{
+    $csv = trim((string) shell_exec('schtasks /query /tn "'.BACKUP_TASK.'" /v /fo csv 2>nul'));
+
+    if ($csv === '') {
+        bad('No weekly backup task - run install.bat as administrator');
+    } else {
+        $rows = array_map('str_getcsv', explode("\n", str_replace("\r", '', $csv)));
+        $task = isset($rows[1]) && count($rows[0]) === count($rows[1]) ? array_combine($rows[0], $rows[1]) : [];
+        $result = $task['Last Result'] ?? '';
+        ok('Weekly backup task: '.($task['Status'] ?? '?').', runs as '.($task['Run As User'] ?? '?').', next run '.($task['Next Run Time'] ?? '?'));
+
+        match (true) {
+            $result === '0' => ok('Its last run ('.($task['Last Run Time'] ?? '?').') succeeded'),
+            $result === '267011' => note('It has not run yet'),
+            $result === '' => note('Last result unknown'),
+            default => bad("Its last run ({$task['Last Run Time']}) failed with code {$result} - see storage\\logs\\backup.log"),
+        };
+    }
+
+    $folders = glob(APP_ROOT.'/storage/app/backups/*', GLOB_ONLYDIR) ?: [];
+    usort($folders, fn (string $a, string $b): int => filemtime($b) <=> filemtime($a));
+    $sizes = array_map(fn (string $folder): int => array_sum(array_map('filesize', glob($folder.'/*') ?: [])), $folders);
+    echo '     storage\app\backups: '.count($folders).' backup(s), '.formatBytes(array_sum($sizes))."\n";
+
+    foreach (array_slice($folders, 0, 3) as $index => $folder) {
+        $complete = dumpIsComplete($folder.'/full.sql');
+        $age = (int) floor((time() - filemtime($folder)) / 86400);
+        printf("       %-32s %10s   %s%s\n", basename($folder), formatBytes($sizes[$index]), $age === 0 ? 'today' : "{$age} day(s) ago", $complete ? '' : '   INCOMPLETE');
+    }
+
+    if ($folders === []) {
+        note('No backup made yet - run backup-database.bat');
+    } elseif ((time() - filemtime($folders[0])) > 8 * 86400) {
+        bad('The newest backup is more than 8 days old');
+    }
+
+    $log = APP_ROOT.'/storage/logs/backup.log';
+
+    if (is_file($log)) {
+        $text = tailText($log, 65536);
+        $last = substr($text, (int) strrpos($text, '==== '));
+        $when = trim((string) strtok(substr($last, 5), '='));
+        str_contains($last, 'Backup finished')
+            ? ok("Last logged backup run ({$when}) finished")
+            : bad("Last logged backup run ({$when}) did not finish - see storage\\logs\\backup.log");
+    }
+}
+
+function diagnoseDisk(): void
+{
+    $free = (float) disk_free_space(APP_ROOT);
+    $total = (float) disk_total_space(APP_ROOT);
+    $drive = strtoupper(substr((string) realpath(APP_ROOT), 0, 2));
+    $text = "Drive {$drive} ".formatBytes((int) $free).' free of '.formatBytes((int) $total);
+    $free < 2 * 1024 ** 3 ? bad($text.' - nearly full: the database and backups will soon have no room') : ($free < 10 * 1024 ** 3 ? note($text) : ok($text));
+
+    $logs = glob(APP_ROOT.'/storage/logs/*.log') ?: [];
+    usort($logs, fn (string $a, string $b): int => filesize($b) <=> filesize($a));
+    echo '     storage\logs: '.count($logs).' log file(s), '.formatBytes(array_sum(array_map('filesize', $logs)))."\n";
+
+    foreach (array_slice($logs, 0, 5) as $log) {
+        printf("       %-44s %10s\n", basename($log), formatBytes((int) filesize($log)));
+    }
+
+    if ($logs !== [] && filesize($logs[0]) > 200 * 1024 ** 2) {
+        note(basename($logs[0]).' is large - it can be deleted (or emptied) safely');
+    }
+}
+
+function diagnoseErrors(string $httpd): void
+{
+    $logs = glob(APP_ROOT.'/storage/logs/laravel*.log') ?: [];
+    usort($logs, fn (string $a, string $b): int => filemtime($b) <=> filemtime($a));
+
+    if ($logs === []) {
+        ok('No laravel.log yet');
+    } else {
+        preg_match_all('/^\[(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})\] \w+\.(ERROR|CRITICAL|ALERT|EMERGENCY): (.*)$/m', tailText($logs[0], 1024 * 1024), $errors, PREG_SET_ORDER);
+        $recent = array_filter($errors, fn (array $error): bool => strtotime($error[1].' UTC') > time() - 86400);
+
+        if ($recent === []) {
+            ok(basename($logs[0]).': no errors in the last 24 hours');
+        } else {
+            note(basename($logs[0]).': '.count($recent).' error(s) in the last 24 hours (times in UTC). The last ones:');
+
+            foreach (array_slice($recent, -8) as $error) {
+                echo '       '.$error[1].' '.$error[2].': '.mb_strimwidth($error[3], 0, 200, '...')."\n";
+            }
+        }
+    }
+
+    $files = [
+        'Reverb service' => APP_ROOT.'/storage/logs/reverb-service.log',
+        'Queue service' => APP_ROOT.'/storage/logs/queue-service.log',
+        'Scheduler service' => APP_ROOT.'/storage/logs/scheduler-service.log',
+        'Apache errors' => $httpd !== '' ? dirname($httpd, 2).'/logs/logxense-error.log' : '',
+    ];
+
+    foreach ($files as $label => $file) {
+        echo "\n     {$label} - ".($file !== '' && is_file($file) ? basename($file).', last lines:' : 'no log yet')."\n";
+
+        if ($file === '' || ! is_file($file)) {
+            continue;
+        }
+
+        $lines = array_filter(array_map('rtrim', explode("\n", tailText($file, 8192))), fn (string $line): bool => trim($line) !== '');
+
+        if ($lines === []) {
+            echo "       (empty)\n";
+        }
+
+        foreach (array_slice($lines, -4) as $line) {
+            echo '       '.mb_strimwidth(trim($line), 0, 200, '...')."\n";
+        }
+    }
+}
+
+/**
+ * The last $bytes of a file (a log can be far too big to read whole).
+ */
+function tailText(string $file, int $bytes): string
+{
+    $size = (int) filesize($file);
+    $handle = fopen($file, 'rb');
+
+    if ($handle === false) {
+        return '';
+    }
+
+    fseek($handle, max(0, $size - $bytes));
+    $text = (string) stream_get_contents($handle);
+    fclose($handle);
+
+    return $text;
 }
 
 function serviceState(string $service): ?string

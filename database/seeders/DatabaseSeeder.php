@@ -22,14 +22,14 @@ class DatabaseSeeder extends Seeder
 
         User::create([
             'name' => 'Administrator',
-            'email' => 'admin@example.com',
-            'password' => 'password',
+            'email' => 'admin@olterra.net',
+            'password' => 'Olterra@202612345',
         ])->assignRole('admin');
 
         User::create([
             'name' => 'Viewer',
-            'email' => 'viewer@example.com',
-            'password' => 'password',
+            'email' => 'admin@collins.com',
+            'password' => 'Collins@12345',
         ])->assignRole('viewer');
 
         $this->call(DemoMachineSeeder::class);

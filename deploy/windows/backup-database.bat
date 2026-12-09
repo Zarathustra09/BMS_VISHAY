@@ -10,6 +10,9 @@ rem    schema.sql   the structure only (tables, views, triggers, routines) - no 
 rem    data.sql     the rows only (INSERT statements) - no tables
 rem    full.sql     structure and rows together
 rem
+rem  install.bat also schedules this every Sunday at 23:00 (Task Scheduler, "LogXense" folder);
+rem  that run adds its output to storage\logs\backup.log.
+rem
 rem  Nothing is ever deleted: old backups stay until you remove them. Copy the folder off this PC
 rem  now and then (a USB drive, another PC) - a backup on the same disk does not survive the disk.
 rem

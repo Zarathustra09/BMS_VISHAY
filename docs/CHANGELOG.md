@@ -2,6 +2,83 @@
 
 Entries are added phase by phase (see [10-conventions.md](10-conventions.md) for the workflow this follows). Newest first.
 
+## Restart script (2026-11-24)
+
+- **`deploy\windows\restart.bat`**, run as administrator, applies a changed `.env` or `php.ini`. It:
+  - runs `php artisan optimize`;
+  - restarts `Apache2.4`, `BMS-Reverb`, `BMS-Queue` and `BMS-Scheduler` with the same stop, wait and end-if-stuck steps as the installer;
+  - then waits until `/up` answers and Reverb listens.
+- **Tested** on the dev PC: about 19 s, with all four services running and both checks passing.
+
+## Test readings from the command line (2026-11-24)
+
+- **`deploy\windows\send-reading.bat`** posts to `/api/machine-logs` the way the ESP32 does, using the device key and readings set at the top of the file (Demo Machine's `temperature` and `humidity`). It uses the `curl.exe` that comes with Windows.
+  - **Menu options:** a normal reading (30 °C), a warning (45 °C), a critical (85 °C), values you type, or an ESP32 simulation that sends a reading every 2 s with small random changes.
+  - **One reading from the command line:** `send-reading.bat 25.4 61`.
+  - Readings go to the address in `APP_URL`, or to `SERVER` when it is set.
+  - It explains 201, 401, 403, 422, 429 and "no answer".
+- **Device key:** the file holds one, in plain text, so don't share or commit it with a real key.
+- **Tested:** single readings, a decimal value, a bad value (exit 1), the simulation (four readings in about 7 s, all stored), and that the menu stops instead of looping when there is no keyboard input.
+
+## Diagnostic report for Windows installs (2026-11-24)
+
+- **`deploy\windows\diagnose.bat`** (`installer.php diagnose`) needs no admin rights and takes about half a minute.
+  - **What it runs:** the prerequisite check and the installation test (without the test reading), then a report on:
+    - settings;
+    - network (IPs, DHCP or fixed, whether `APP_URL` still matches, the owner of each port);
+    - services (state, start type, command, running since, and NSSM's live rotation flagged);
+    - the database (size, largest tables, queued and failed jobs, age of the last sensor reading);
+    - backups (the task's last result, the newest folders, the last `backup.log` run);
+    - disk and log sizes;
+    - recent errors (24 h of `laravel.log` errors, and the last lines of the service and Apache logs).
+  - Each part is guarded, so one part that crashes doesn't stop the rest.
+- **The report file:** shown on screen and saved to `storage\logs\diagnostic-<date>-<time>.txt`. Secrets only appear as *set* or *EMPTY*. Checked against the real `.env`: none of the six secret values appears in the report.
+
+## New default accounts (2026-11-24)
+
+- **New logins:** `DatabaseSeeder` now creates `admin@olterra.net` / `Olterra@202612345` (admin) and `admin@collins.com` / `Collins@12345` (viewer). These replace `admin@example.com` and `viewer@example.com` with `password`.
+- **Updated to match:** `DatabaseSeederTest`, the end-of-install summaries in `install.bat`, `docker-start.bat` and `docker-start.sh`, the README, and docs 06, 09 and 12.
+- **The wording is fixed too:** `install.bat` called the viewer "read-only", which it isn't.
+- **Only new databases get these accounts**, because the seeder runs on a first install only. An existing install keeps its users.
+
+## Windows uninstaller (2026-11-24)
+
+- **`deploy\windows\uninstall.bat`** reverses `install.bat`, as administrator, after a Y/N confirmation. It:
+  - removes the three background services and their firewall rule (`uninstall-services.bat unattended`, a new mode with no pauses);
+  - removes the `Apache2.4` service and the website firewall rule, and undoes the installer's `httpd.conf` edits;
+  - deletes the weekly backup task and its Task Scheduler folder;
+  - makes a final backup;
+  - then offers to delete the database (default No).
+- **New `installer.php` commands:**
+  - `apache-restore` reverses only the lines `apache` marked, so the user's own later edits stay. The backup copy is deleted only when the result matches it.
+  - `unschedule-backup`.
+  - `drop-database` refuses unless a complete backup of that database is under 30 minutes old.
+- **Kept:** the project folder (`.env`, code, backups, logs), the prerequisites, and the `php.ini` extensions.
+- **Tested:**
+  - **`apache-restore`**, on a copy of XAMPP's `conf`: the result is byte-identical to the original; install, restore and restore again work; a user's later edit is kept.
+  - **`drop-database`**, on a throwaway database: it refuses without a backup; n or Enter keeps the database; y drops it; and the backup restores the rows.
+  - **`unschedule-backup`**, as admin: removes the task and its folder, then `schedule-backup` re-creates it.
+  - **`uninstall.bat` answered N:** nothing changed.
+  - **Not yet tested:** a full uninstall run on this PC.
+
+## Windows services no longer hang when stopped (2026-11-24)
+
+- **Cause:** NSSM's online log rotation (`AppRotateOnline 1`). With it on, every stop of `BMS-Reverb`, `BMS-Queue` and `BMS-Scheduler` left `nssm.exe` in "stopping" forever, even though PHP had already exited. Re-running the installer then froze, and an uninstall left services "marked for deletion".
+- **Fix:** `install-services.bat` now sets `AppRotateOnline 0`, so the log is rotated when the service starts. Tested with all three: the stop takes 0.5–1.5 s, and the logs are still written.
+- **Scripts stop services with `sc stop`.** It returns at once, unlike `nssm stop`, which waits and would freeze the window. This applies to `install-services.bat`, `uninstall-services.bat` and step 4 of `install.bat`. A service still stopping after about 10 s has its process ended. That covers services installed by the older scripts, which still have online rotation until they are reinstalled.
+- **Tested as administrator:**
+  - Run 1, with a service set back to the old setting, ended that service's hang by itself (25 s).
+  - Run 2 had no hangs (11 s).
+  - Uninstall took 4 s, and the reinstall took 8 s.
+  - `test-install.bat` then passed all 23 checks.
+
+## Weekly database backup in the Windows installer (2026-11-24)
+
+- **`install.bat` now has 10 steps.** The new step 9 creates the Task Scheduler task `LogXense\Weekly database backup`: every Sunday at 23:00, as SYSTEM, running `installer.php backup --log`. If the PC was off it runs when the PC is next on. A failure here only warns; the site is already working.
+- **`installer.php`:** new commands `schedule-backup` (`--print` shows the task definition without creating it) and `backup --log`, which also appends to `storage\logs\backup.log`. Backup folder names and log times use the PC's clock, not PHP's `date.timezone` (XAMPP's default is Europe/Berlin).
+- **`test-install.bat`** has a Backups section: the task exists, and the newest backup is under 8 days old.
+- Tested with the same task registered as the current user: it ran from Task Scheduler (result 0), wrote the three files and the log, and the test reported it, then reported it missing after it was deleted. The SYSTEM version needs an administrator run of `install.bat`.
+
 ## Database backup script (2026-11-10)
 
 - **`deploy\windows\backup-database.bat`** (the work is in `installer.php backup`): dumps the database from `.env` with `mysqldump` into `storage\app\backups\<database>-<date and time>\` as `schema.sql` (structure only), `data.sql` (rows only) and `full.sql` (both). No admin rights, nothing in the database is changed, nothing is deleted. `backup-database.bat unattended` skips the pause, for Task Scheduler.
