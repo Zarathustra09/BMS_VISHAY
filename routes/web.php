@@ -9,6 +9,10 @@ Route::get('/', function () {
 // Public registration is disabled — accounts are created by an admin from the Users page.
 Auth::routes(['register' => false]);
 
+// User documentation and support — public, so someone who can't sign in can still find help.
+Route::view('/documentation', 'pages.documentation')->name('documentation');
+Route::view('/support', 'pages.support')->name('support');
+
 Route::middleware('auth')->group(function () {
     Route::get('/home', [App\Http\Controllers\HomeController::class, 'index'])->name('home');
     // The dashboard's alert counters and recent-alerts list, re-fetched when an alert changes.
@@ -135,8 +139,10 @@ Route::middleware('auth')->group(function () {
     // Permission Routes (read-only)
     Route::get('/permissions', [App\Http\Controllers\PermissionController::class, 'index'])->name('permissions.index');
 
-    // AI Chat Routes
-    Route::get('/ai/questions/{machine}', [App\Http\Controllers\AIController::class, 'getSuggestedQuestions'])->name('ai.questions');
-    Route::post('/ai/chat', [App\Http\Controllers\AIController::class, 'chat'])->middleware('throttle:20,1')->name('ai.chat');
-    Route::post('/ai/check-status', [App\Http\Controllers\AIController::class, 'checkStatus'])->name('ai.check-status');
+    // AI Chat Routes — the machine page's floating chat widget; switched off in the lite edition.
+    Route::middleware('module:ai')->group(function () {
+        Route::get('/ai/questions/{machine}', [App\Http\Controllers\AIController::class, 'getSuggestedQuestions'])->name('ai.questions');
+        Route::post('/ai/chat', [App\Http\Controllers\AIController::class, 'chat'])->middleware('throttle:20,1')->name('ai.chat');
+        Route::post('/ai/check-status', [App\Http\Controllers\AIController::class, 'checkStatus'])->name('ai.check-status');
+    });
 });

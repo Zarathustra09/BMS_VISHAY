@@ -10,6 +10,8 @@ Generated from `php artisan route:list` against the codebase as of Phase 4. All 
 | GET/POST | `/login` | `login` | `Auth\LoginController` | `guest` (RedirectIfAuthenticated) | Session login |
 | POST | `/logout` | `logout` | `Auth\LoginController@logout` | `auth` | Session logout |
 | GET/POST | `/password/confirm` | `password.confirm` | `Auth\ConfirmPasswordController` | `auth` | Re-confirm password for sensitive actions |
+| GET | `/documentation` | `documentation` | `Route::view` → `pages.documentation` | `web` | Public user guide (no login) |
+| GET | `/support` | `support` | `Route::view` → `pages.support` | `web` | Public support and troubleshooting page (no login) |
 | POST | `/password/email` | `password.email` | `Auth\ForgotPasswordController` | – | Send reset link |
 | GET | `/password/reset` | `password.request` | `Auth\ForgotPasswordController` | – | Request-reset form |
 | GET | `/password/reset/{token}` | `password.reset` | `Auth\ResetPasswordController` | – | Reset form |
@@ -194,7 +196,7 @@ Every authenticated user can manage their own account regardless of role — no 
 | POST | `/ai/chat` | `ai.chat` | `AIController@chat` | `auth` | Dispatch an AI analysis job, returns a cache key |
 | POST | `/ai/check-status` | `ai.check-status` | `AIController@checkStatus` | `auth` | Poll for the job's result |
 
-These live in `routes/web.php`, not `routes/api.php`, because they're called from a Blade view and need the `web` middleware group (session auth + CSRF). See [07-ai-insights.md](07-ai-insights.md).
+All three also carry `module:ai`, so they answer 404 when the AI module is off (the lite edition). These live in `routes/web.php`, not `routes/api.php`, because they're called from a Blade view and need the `web` middleware group (session auth + CSRF). See [07-ai-insights.md](07-ai-insights.md).
 
 ## Work Orders
 

@@ -853,6 +853,7 @@ document.addEventListener('alpine:init', () => {
 </script>
 @endpush
 
+@module('ai')
 <!-- Floating Chat Widget -->
 <div class="fixed bottom-6 right-6 z-50" x-data="chatWidget()" x-cloak>
 
@@ -1477,6 +1478,7 @@ document.addEventListener('alpine:init', () => {
     }));
 });
 </script>
+@endmodule
 
 <!-- Styles -->
 <style>

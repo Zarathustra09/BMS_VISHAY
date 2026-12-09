@@ -11,9 +11,9 @@
         <div class="flex gap-2 items-center">
             <span class="badge badge-sm badge-ghost">v1.0.0</span>
             <span class="text-xs opacity-50">|</span>
-            <a href="#" class="link link-hover text-xs opacity-70">Documentation</a>
+            <a href="{{ route('documentation') }}" class="link link-hover text-xs opacity-70">Documentation</a>
             <span class="text-xs opacity-50">|</span>
-            <a href="#" class="link link-hover text-xs opacity-70">Support</a>
+            <a href="{{ route('support') }}" class="link link-hover text-xs opacity-70">Support</a>
         </div>
     </aside>
 </footer>

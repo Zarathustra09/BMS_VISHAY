@@ -17,6 +17,7 @@ enum AppModule: string
     case WorkOrders = 'work-orders';
     case Maintenance = 'maintenance';
     case Reports = 'reports';
+    case Ai = 'ai';
 
     public function isEnabled(): bool
     {
@@ -33,6 +34,9 @@ enum AppModule: string
             self::WorkOrders => ['work-orders'],
             self::Maintenance => ['maintenance'],
             self::Reports => ['reports'],
+            // The AI chat has no permissions of its own (it rides on machines.view), so switching
+            // it off denies nothing at the Gate — its routes answer 404 and the widget is hidden.
+            self::Ai => [],
         };
     }
 

@@ -44,7 +44,8 @@ See `.env.example` for the full list. Application-specific ones worth knowing:
 | `AI_PROVIDER` | `openai` or `gemini` | `openai` |
 | `OPENAI_API_KEY` / `GEMINI_API_KEY` | AI provider credentials | placeholder — must be set for AI chat to work |
 | `APP_EDITION` | `full` or `lite` — see [Editions & module toggles](#editions--module-toggles) below | `full` |
-| `MODULE_BUILDINGS` / `MODULE_WORK_ORDERS` / `MODULE_MAINTENANCE` / `MODULE_REPORTS` | Force one module on or off regardless of edition | follows `APP_EDITION` |
+| `MODULE_BUILDINGS` / `MODULE_WORK_ORDERS` / `MODULE_MAINTENANCE` / `MODULE_REPORTS` / `MODULE_AI` | Force one module on or off regardless of edition | follows `APP_EDITION` |
+| `SUPPORT_EMAIL` / `SUPPORT_PHONE` | Contact details on the public Support page (`/support`); blank hides them and the page says to contact the administrator | blank |
 | `QUEUE_CONNECTION` | Queue driver | `database` |
 | `BROADCAST_CONNECTION` | `reverb` for live updates; `null`/`log` turns them off (the machine page just polls) | `reverb` in `.env.example` |
 | `REVERB_APP_ID` / `REVERB_APP_KEY` / `REVERB_APP_SECRET` | This install's Reverb credentials — make up your own random values; nothing is registered with anyone | placeholders |
@@ -65,9 +66,11 @@ APP_EDITION=lite
 | Edition | What's on |
 |---|---|
 | `full` (default) | Everything. Behaves exactly as the app did before editions existed — no `.env` change needed. |
-| `lite` | The always-on core: **Machines, Machine Types, Alerts, Users/Roles/Permissions, Settings, Profile, AI chat, and the sensor API** (`POST /api/machine-logs`). **Buildings & Floors, Work Orders, Maintenance and Reports are switched off.** |
+| `lite` | The always-on core: **Machines, Machine Types, Alerts, Users/Roles/Permissions, Settings, Profile, and the sensor API** (`POST /api/machine-logs`). **Buildings & Floors, Work Orders, Maintenance, Reports and the AI chat are switched off.** |
 
-Any single module can still be forced independently of the edition — e.g. a lite install that also wants Buildings is `APP_EDITION=lite` plus `MODULE_BUILDINGS=true`. The switchable modules are the cases of `App\Enums\AppModule` (`buildings`, `work-orders`, `maintenance`, `reports`); the core isn't listed there because it can't be switched off. `config/modules.php` is where the env values are read; run `php artisan config:clear` after changing them if config is cached.
+Any single module can still be forced independently of the edition — e.g. a lite install that also wants Buildings is `APP_EDITION=lite` plus `MODULE_BUILDINGS=true`. The switchable modules are the cases of `App\Enums\AppModule` (`buildings`, `work-orders`, `maintenance`, `reports`, `ai`); the core isn't listed there because it can't be switched off. `config/modules.php` is where the env values are read; run `php artisan config:clear` after changing them if config is cached.
+
+The `ai` module owns no permissions (the chat rides on `machines.view`): switching it off hides the machine page's floating chat button and makes `ai.questions`, `ai.chat` and `ai.check-status` answer 404.
 
 **Nothing is deleted.** Every migration still runs and every table still exists in a lite database — `machines.building_id`/`floor_id` are simply left null, and switching a module back on later restores it with its data intact. Disabling a module changes what the app *shows and accepts*, not what it stores.
 

@@ -42,6 +42,7 @@ class EditionModulesTest extends TestCase
             'modules.work-orders' => false,
             'modules.maintenance' => false,
             'modules.reports' => false,
+            'modules.ai' => false,
         ]);
     }
 
@@ -218,6 +219,25 @@ class EditionModulesTest extends TestCase
         $this->get(route('machines.index'))->assertOk();
         $this->get(route('machines.edit', $machine))->assertOk();
         $this->get(route('machines.confirm-delete', $machine))->assertOk();
+    }
+
+    public function test_the_machine_page_has_no_ai_chat_and_the_ai_routes_404(): void
+    {
+        $this->useLiteEdition();
+        $this->actingAsAdmin();
+        $machine = Machine::factory()->create();
+
+        $this->get(route('machines.show', $machine))->assertOk()->assertDontSee('chatWidget()', false);
+        $this->getJson(route('ai.questions', $machine))->assertNotFound();
+        $this->postJson(route('ai.chat'), ['machine_id' => $machine->id, 'message' => 'hi'])->assertNotFound();
+    }
+
+    public function test_the_full_edition_machine_page_keeps_the_ai_chat(): void
+    {
+        $this->actingAsAdmin();
+        $machine = Machine::factory()->create();
+
+        $this->get(route('machines.show', $machine))->assertOk()->assertSee('chatWidget()', false);
     }
 
     public function test_the_role_matrix_hides_switched_off_permissions(): void

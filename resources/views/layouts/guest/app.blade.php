@@ -92,11 +92,19 @@
 
         {{-- Nav links (hidden on mobile to keep the footer compact) --}}
         <nav class="hidden sm:flex flex-wrap justify-center gap-x-6 gap-y-2">
+            <a href="{{ route('documentation') }}" class="link link-hover text-sm opacity-50 hover:opacity-100 hover:text-primary transition-all">Documentation</a>
+            <a href="{{ route('support') }}" class="link link-hover text-sm opacity-50 hover:opacity-100 hover:text-primary transition-all">Support</a>
             <a href="#" class="link link-hover text-sm opacity-50 hover:opacity-100 hover:text-primary transition-all">About</a>
             <a href="#" class="link link-hover text-sm opacity-50 hover:opacity-100 hover:text-primary transition-all">Features</a>
             <a href="#" class="link link-hover text-sm opacity-50 hover:opacity-100 hover:text-primary transition-all">Contact</a>
             <a href="#" class="link link-hover text-sm opacity-50 hover:opacity-100 hover:text-primary transition-all">Privacy</a>
             <a href="#" class="link link-hover text-sm opacity-50 hover:opacity-100 hover:text-primary transition-all">Terms</a>
+        </nav>
+
+        {{-- Help links stay visible on mobile, where the nav above is hidden --}}
+        <nav class="flex sm:hidden gap-x-6">
+            <a href="{{ route('documentation') }}" class="link link-hover text-sm opacity-60">Documentation</a>
+            <a href="{{ route('support') }}" class="link link-hover text-sm opacity-60">Support</a>
         </nav>
 
         {{-- Copyright --}}

@@ -136,4 +136,19 @@ return [
         'store' => env('APP_MAINTENANCE_STORE', 'database'),
     ],
 
+    /*
+    |--------------------------------------------------------------------------
+    | Support Contact
+    |--------------------------------------------------------------------------
+    |
+    | Shown on the public Support page (/support). Leave either blank to hide it;
+    | with both blank the page tells people to contact their administrator.
+    |
+    */
+
+    'support' => [
+        'email' => env('SUPPORT_EMAIL'),
+        'phone' => env('SUPPORT_PHONE'),
+    ],
+
 ];

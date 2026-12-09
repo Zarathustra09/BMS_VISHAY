@@ -91,6 +91,8 @@
 
     <footer class="py-4 text-center text-xs text-base-content/40">
         {{ config('app.name', 'LogXense Enterprise') }} · Error {{ $statusCode }}
+        · <a href="{{ route('documentation') }}" class="link link-hover">Documentation</a>
+        · <a href="{{ route('support') }}" class="link link-hover">Support</a>
     </footer>
 </body>
 </html>

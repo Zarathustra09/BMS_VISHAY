@@ -2,6 +2,17 @@
 
 Entries are added phase by phase (see [10-conventions.md](10-conventions.md) for the workflow this follows). Newest first.
 
+## AI chat off in lite; public Documentation and Support pages (2026-12-09)
+
+- **AI chat is now a switchable module** (`ai`, `MODULE_AI`), on in the full edition and off in lite.
+  - Off: the machine page's floating chat button isn't rendered, and the `ai.*` routes answer 404 (`module:ai`).
+  - It has no permissions of its own, so roles are unchanged.
+- **Public help pages**, reachable without signing in:
+  - `/documentation` — the user guide for what ships: dashboard, machines, sensor parameters and thresholds, machine types, alerts, connecting a sensor (with curl and ESP32 examples built from `APP_URL`), users/roles/groups, settings and profile. It never names the edition and leaves out Buildings, Work Orders, Maintenance, Reports and the AI chat.
+  - `/support` — contact details from `SUPPORT_EMAIL` / `SUPPORT_PHONE` (falls back to "contact your administrator"), the admin tools in `deploy\windows`, and a troubleshooting list.
+- **Footer links:** the app footer's Documentation and Support links (previously `#`) now point at the pages; the sign-in/guest footer and the error pages link them too.
+- **Tests:** `HelpPagesTest`, plus two AI cases in `EditionModulesTest`. Not run yet: the dev packages (PHPUnit) aren't installed. Checked instead by rendering the pages from this folder with `php artisan serve`.
+
 ## Restart script (2026-11-24)
 
 - **`deploy\windows\restart.bat`**, run as administrator, applies a changed `.env` or `php.ini`. It:

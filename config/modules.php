@@ -6,7 +6,8 @@
 |--------------------------------------------------------------------------
 |
 | One codebase, two deployments: APP_EDITION=full (the default — every module on) or
-| APP_EDITION=lite (machines, machine types, alerts, users/roles and the sensor API only).
+| APP_EDITION=lite (machines, machine types, alerts, users/roles and the sensor API only — no
+| AI chat assistant either).
 | Any single module can still be forced on or off independently with MODULE_<NAME>, e.g.
 | a lite install that also wants Buildings: APP_EDITION=lite + MODULE_BUILDINGS=true.
 |
@@ -26,5 +27,6 @@ return [
     'work-orders' => (bool) env('MODULE_WORK_ORDERS', $isFull),
     'maintenance' => (bool) env('MODULE_MAINTENANCE', $isFull),
     'reports' => (bool) env('MODULE_REPORTS', $isFull),
+    'ai' => (bool) env('MODULE_AI', $isFull),
 
 ];
