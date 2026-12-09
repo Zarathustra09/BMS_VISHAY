@@ -29,13 +29,14 @@ class HeaderSearchTest extends TestCase
         return $user;
     }
 
-    public function test_the_header_has_no_placeholder_production_overview(): void
+    public function test_the_header_has_no_production_overview_or_live_indicator(): void
     {
         $this->actingAs($this->userWithRole('admin'))
             ->get(route('home'))
             ->assertOk()
             ->assertDontSee('Production Overview')
-            ->assertDontSee('Units Today');
+            ->assertDontSee('Units Today')
+            ->assertDontSee('id="liveStatus"', false);
     }
 
     public function test_it_returns_matching_machines_with_display_fields_and_a_link(): void

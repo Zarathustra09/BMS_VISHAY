@@ -114,14 +114,6 @@
         @endcan
         @endcan
 
-        @can('alerts.view')
-        {{-- Live connection state, driven by resources/js/alerts-live.js. Hidden until Echo reports one. --}}
-        <div id="liveStatus" class="hidden shrink-0 items-center gap-1.5 whitespace-nowrap px-2 text-xs opacity-80" role="status" aria-live="polite">
-            <span class="w-2 h-2 rounded-full bg-base-300" data-live-dot></span>
-            <span class="hidden 2xl:inline" data-live-text>Connecting…</span>
-        </div>
-        @endcan
-
         <!-- Alerts & Notifications -->
         @can('alerts.view')
         <div class="dropdown dropdown-end" id="notificationBell" data-read-url="{{ route('notifications.read', ['id' => ':id']) }}" data-alert-url="{{ route('alerts.show', ['alert' => ':id']) }}">

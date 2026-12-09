@@ -118,7 +118,7 @@ Loaded from `app.js`, active only when the layout emits `<meta name="live-alerts
 - prepends new notifications to the **bell** (`#bellList`, `#bellBadge`, `#bellCount`);
 - refreshes the **machine page** panel (`#machineAlertsPanel`, via `machines.alerts-panel`), the **dashboard** counters/list (`[data-live-stat]`, `#recentAlertsList`, via `home.alerts-live`), and reloads an open **alert page**.
 
-A **connection pill** in the header (`#liveStatus`, driven by Echo's `state_change`) shows *Live* / *Connecting…* / *Offline · refreshing*. While the socket is not connected the same refreshes run every 15 s (and once on reconnect), so pages stay current instead of silently going stale. The **sidebar Alerts badge counts open alerts** (`#sidebarAlertCount`, refreshed from `alerts.stats`); the **bell** shows the unread-notification count (capped at 99+).
+Echo's `state_change` tracks the socket (there is no on-screen indicator; the header's connection pill was removed on 2026-12-10). While the socket is not connected the same refreshes run every 15 s (and once on reconnect), so pages stay current instead of silently going stale. The **sidebar Alerts badge counts open alerts** (`#sidebarAlertCount`, refreshed from `alerts.stats`); the **bell** shows the unread-notification count (capped at 99+).
 
 The Alerts page listens to `alert:changed` itself (it owns the DataTable): it redraws the current page and refreshes its counters from `alerts.stats`. With Reverb down none of this runs and every page behaves as before (reload to see changes).
 

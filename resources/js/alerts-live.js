@@ -72,19 +72,6 @@ function setConnectionState(state) {
     const wasConnected = connected;
     connected = state === 'connected';
 
-    const pill = document.getElementById('liveStatus');
-    if (pill) {
-        const dot = pill.querySelector('[data-live-dot]');
-        const text = pill.querySelector('[data-live-text]');
-        pill.classList.remove('hidden');
-        pill.classList.add('flex');
-        dot.className = `w-2 h-2 rounded-full ${connected ? 'bg-success' : (state === 'connecting' ? 'bg-warning animate-pulse' : 'bg-error')}`;
-        text.textContent = connected ? 'Live' : (state === 'connecting' ? 'Connecting…' : 'Offline · refreshing');
-        pill.title = connected
-            ? 'Alerts and readings update the moment they happen.'
-            : 'The live connection is down. The page refreshes itself every few seconds instead.';
-    }
-
     if (connected) {
         clearInterval(pollTimer);
         pollTimer = null;
