@@ -1007,10 +1007,13 @@ document.addEventListener('alpine:init', () => {
               x-show="!isOpen"></span>
     </button>
 </div>
+@endmodule
 
 <!-- Alpine.js Component Script -->
 <script>
 document.addEventListener('alpine:init', () => {
+    {{-- The chat widget's component; sensorChart below is always needed. --}}
+    @module('ai')
     Alpine.data('chatWidget', () => ({
         isOpen: false,
         isTyping: false,
@@ -1167,6 +1170,7 @@ document.addEventListener('alpine:init', () => {
                 .replace(/\n/g, '<br>');
         }
     }));
+    @endmodule
 
     Alpine.data('sensorChart', (initial) => ({
         ...initial,
@@ -1478,7 +1482,6 @@ document.addEventListener('alpine:init', () => {
     }));
 });
 </script>
-@endmodule
 
 <!-- Styles -->
 <style>

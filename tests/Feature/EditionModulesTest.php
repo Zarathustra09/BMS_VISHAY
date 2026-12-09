@@ -227,7 +227,12 @@ class EditionModulesTest extends TestCase
         $this->actingAsAdmin();
         $machine = Machine::factory()->create();
 
-        $this->get(route('machines.show', $machine))->assertOk()->assertDontSee('chatWidget()', false);
+        $this->get(route('machines.show', $machine))
+            ->assertOk()
+            ->assertDontSee('chatWidget()', false)
+            ->assertDontSee("Alpine.data('chatWidget'", false)
+            // The sensor chart's component shares that script block and must survive the AI switch.
+            ->assertSee("Alpine.data('sensorChart'", false);
         $this->getJson(route('ai.questions', $machine))->assertNotFound();
         $this->postJson(route('ai.chat'), ['machine_id' => $machine->id, 'message' => 'hi'])->assertNotFound();
     }
