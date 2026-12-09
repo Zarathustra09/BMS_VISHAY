@@ -29,6 +29,15 @@ class HeaderSearchTest extends TestCase
         return $user;
     }
 
+    public function test_the_header_has_no_placeholder_production_overview(): void
+    {
+        $this->actingAs($this->userWithRole('admin'))
+            ->get(route('home'))
+            ->assertOk()
+            ->assertDontSee('Production Overview')
+            ->assertDontSee('Units Today');
+    }
+
     public function test_it_returns_matching_machines_with_display_fields_and_a_link(): void
     {
         $type = MachineType::factory()->create(['name' => 'Hydraulic Press']);

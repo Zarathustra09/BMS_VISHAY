@@ -2,6 +2,11 @@
 
 Entries are added phase by phase (see [10-conventions.md](10-conventions.md) for the workflow this follows). Newest first.
 
+## Header and machine page fixes (2026-12-10)
+
+- **Removed the header's "Production Overview" menu** (the chart icon). Its four figures (87% efficiency, 24 active lines, 3 pending orders, 156 units today) were hard-coded placeholders with no data behind them. `HeaderSearchTest` checks it stays gone.
+- **Fixed the sensor chart on the machine page in the lite edition.** The previous entry's `@module('ai')` wrapped the whole script block after the chat widget, which also registers `sensorChart`, so with the AI module off the chart and the Online/Offline badge didn't render. Now only the widget markup and its `chatWidget` registration are wrapped; `EditionModulesTest` checks `sensorChart` is still there.
+
 ## AI chat off in lite; public Documentation and Support pages (2026-12-09)
 
 - **AI chat is now a switchable module** (`ai`, `MODULE_AI`), on in the full edition and off in lite.

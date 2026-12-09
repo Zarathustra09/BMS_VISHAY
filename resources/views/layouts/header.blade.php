@@ -114,38 +114,6 @@
         @endcan
         @endcan
 
-        <!-- Quick Stats -->
-        <div class="dropdown dropdown-end">
-            <div tabindex="0" role="button" class="btn btn-ghost btn-circle">
-                <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"></path>
-                </svg>
-            </div>
-            <div tabindex="0" class="dropdown-content z-[1] card card-compact w-80 mt-3 shadow-2xl bg-base-100 border border-base-300/50">
-                <div class="card-body">
-                    <h3 class="font-bold text-lg mb-3">Production Overview</h3>
-                    <div class="grid grid-cols-2 gap-3">
-                        <div class="stat bg-primary/10 rounded-lg p-3">
-                            <div class="stat-value text-2xl text-primary">87%</div>
-                            <div class="stat-desc">Efficiency</div>
-                        </div>
-                        <div class="stat bg-success/10 rounded-lg p-3">
-                            <div class="stat-value text-2xl text-success">24</div>
-                            <div class="stat-desc">Active Lines</div>
-                        </div>
-                        <div class="stat bg-warning/10 rounded-lg p-3">
-                            <div class="stat-value text-2xl text-warning">3</div>
-                            <div class="stat-desc">Pending Orders</div>
-                        </div>
-                        <div class="stat bg-info/10 rounded-lg p-3">
-                            <div class="stat-value text-2xl text-info">156</div>
-                            <div class="stat-desc">Units Today</div>
-                        </div>
-                    </div>
-                </div>
-            </div>
-        </div>
-
         @can('alerts.view')
         {{-- Live connection state, driven by resources/js/alerts-live.js. Hidden until Echo reports one. --}}
         <div id="liveStatus" class="hidden shrink-0 items-center gap-1.5 whitespace-nowrap px-2 text-xs opacity-80" role="status" aria-live="polite">
