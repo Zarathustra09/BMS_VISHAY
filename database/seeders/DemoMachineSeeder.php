@@ -14,6 +14,10 @@ use Illuminate\Database\Seeder;
  * The single machine a fresh (Docker) install ships with, ready for a NodeMCU/ESP8266 to POST
  * temperature and humidity readings to /api/machine-logs. Its device key is
  * config('app.demo_device_key') when set, otherwise a random one (printed below).
+ *
+ * Temperature comes with alert limits, so a fresh install raises alerts with no setup: warning
+ * below 20 or above 40 °C, critical below 10 or above 80 °C (the values send-reading.bat's menu
+ * is built around). Humidity has none.
  */
 class DemoMachineSeeder extends Seeder
 {
@@ -57,6 +61,10 @@ class DemoMachineSeeder extends Seeder
             'unit' => '°C',
             'data_type' => 'number',
             'required' => false,
+            'warning_min' => 20,
+            'warning_max' => 40,
+            'critical_min' => 10,
+            'critical_max' => 80,
             'sort_order' => 0,
         ]);
 

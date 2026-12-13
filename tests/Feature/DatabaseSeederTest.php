@@ -57,6 +57,29 @@ class DatabaseSeederTest extends TestCase
         ], ['X-Device-Key' => 'test-device-key'])->assertCreated();
     }
 
+    public function test_the_demo_machines_temperature_has_alert_limits_and_humidity_has_none(): void
+    {
+        $parameters = Machine::firstOrFail()->parameters->keyBy('key');
+
+        $this->assertSame(
+            [20.0, 40.0, 10.0, 80.0],
+            array_map('floatval', [
+                $parameters['temperature']->warning_min, $parameters['temperature']->warning_max,
+                $parameters['temperature']->critical_min, $parameters['temperature']->critical_max,
+            ])
+        );
+        $this->assertFalse($parameters['humidity']->hasThresholds());
+
+        foreach ([30 => 'info', 45 => 'warning', 85 => 'critical'] as $temperature => $severity) {
+            $this->postJson('/api/machine-logs', [
+                'log_type' => 'sensor_reading',
+                'readings' => ['temperature' => $temperature],
+            ], ['X-Device-Key' => 'test-device-key'])
+                ->assertCreated()
+                ->assertJsonPath('data.severity', $severity);
+        }
+    }
+
     public function test_the_viewer_can_manage_machines_and_alerts_but_not_create_or_reach_other_modules(): void
     {
         $viewer = User::where('email', 'admin@collins.com')->firstOrFail();

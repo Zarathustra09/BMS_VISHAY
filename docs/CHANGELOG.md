@@ -2,6 +2,10 @@
 
 Entries are added phase by phase (see [10-conventions.md](10-conventions.md) for the workflow this follows). Newest first.
 
+## Demo Machine ships with alert limits (2026-12-14)
+
+- **`DemoMachineSeeder`** gives the Demo Machine's Temperature parameter alert limits: warning below 20 or above 40 °C, critical below 10 or above 80 °C. A fresh install raises alerts straight away, with nothing to set on the edit page; these are the values `send-reading.bat`'s menu (30 / 45 / 85 °C) is built around. Humidity still has no limits. Only new installs get them (the installer never re-seeds); existing machines are unchanged. `DatabaseSeederTest` checks the limits and the severity each menu value is stored with.
+
 ## Header and machine page fixes (2026-12-10)
 
 - **Removed the header's "Production Overview" menu** (the chart icon). Its four figures (87% efficiency, 24 active lines, 3 pending orders, 156 units today) were hard-coded placeholders with no data behind them. `HeaderSearchTest` checks it stays gone.
